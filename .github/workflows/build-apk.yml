@@ -2,12 +2,17 @@ name: Build IR Control APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/ir-control-2.1.0']
     paths:
       - 'app/**'
       - 'build.gradle'
       - 'settings.gradle'
       - 'gradle.properties'
+      - '.github/workflows/build-apk.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/**'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
