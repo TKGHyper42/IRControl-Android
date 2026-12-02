@@ -124,7 +124,7 @@ public final class MainActivity extends Activity {
         hero.setOrientation(LinearLayout.VERTICAL);
         TextView heading = text("IR Control Testing", 23, WHITE, true);
         hero.addView(heading);
-        add(hero, text("EMISOR INFRARROJO  •  V2.1", 10, MUTED, true), 3);
+        add(hero, text("EMISOR INFRARROJO  •  V2.2", 10, MUTED, true), 3);
         header.addView(hero, new LinearLayout.LayoutParams(0, -2, 1));
         column.addView(header);
 
@@ -154,16 +154,16 @@ public final class MainActivity extends Activity {
         add(powerCard, text("Ciclo de actividad infrarroja", 13, WHITE, false), 7);
         SeekBar seek = new SeekBar(this);
         dutySeek = seek;
-        seek.setMax(15);
-        seek.setProgress(5);
+        seek.setMax(100);
+        seek.setProgress(10);
         seek.setProgressTintList(ColorStateList.valueOf(PINK));
         seek.setThumbTintList(ColorStateList.valueOf(PINK));
         seek.setProgressBackgroundTintList(ColorStateList.valueOf(BORDER));
         add(powerCard, seek, 11);
-        addRangeLabels(powerCard, "5 %", "20 %");
+        addRangeLabels(powerCard, "0 %", "100 %");
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int p, boolean user) {
-                duty = p + 5;
+                duty = p;
                 level.setText(duty + " %");
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {}
@@ -224,7 +224,7 @@ public final class MainActivity extends Activity {
         customFrequency = new Button(this);
         customFrequency.setText("FRECUENCIA PERSONALIZADA (Hz)");
         customFrequency.setAllCaps(false);
-        customFrequency.setEnabled(hasEmitter && supportedRanges != null && supportedRanges.length > 0);
+        customFrequency.setEnabled(hasEmitter);
         customFrequency.setOnClickListener(v -> customCarrier());
         add(carrierCard, customFrequency, 8);
 
@@ -274,7 +274,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams testLp = new LinearLayout.LayoutParams(-1, dp(52));
         testLp.topMargin = dp(11);
         column.addView(test, testLp);
-        test.setOnClickListener(v -> quickTest());
+        test.setOnClickListener(v -> requestQuickTest());
 
         countdown = text("LISTO", 13, MUTED, true);
         countdown.setGravity(Gravity.CENTER);
@@ -336,9 +336,9 @@ public final class MainActivity extends Activity {
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
                 int hz = Integer.parseInt(input.getText().toString().trim());
-                if (!supported(hz)) { input.setError("Fuera de los rangos informados"); return; }
+                if (hz <= 0) { input.setError("Introduce un entero positivo en Hz"); return; }
                 frequency = hz;
-                frequencyInfo.setText("Portadora personalizada: " + hz + " Hz");
+                frequencyInfo.setText("Portadora personalizada: " + hz + " Hz" + (supported(hz) ? "" : " · EXPERIMENTAL (fuera de rango informado)"));
                 dialog.dismiss();
             } catch (NumberFormatException e) { input.setError("Introduce una frecuencia válida"); }
         }));
@@ -379,9 +379,9 @@ public final class MainActivity extends Activity {
 
     private void requestStart() {
         if (!canStart()) return;
-        if (durationSeconds == 0 || durationSeconds > 30) {
-            if (thermalStatus() < 0 || !supported(frequency)) {
-                show("EMISIÓN PROLONGADA REQUIERE DIAGNÓSTICO DISPONIBLE", AMBER);
+        if (durationSeconds == 0 || durationSeconds > 30 || duty > 20 || !supported(frequency)) {
+            if ((durationSeconds == 0 || durationSeconds > 30 || duty > 20) && thermalStatus() < 0) {
+                show("ESTA SESIÓN REQUIERE DIAGNÓSTICO TÉRMICO DISPONIBLE", AMBER);
                 return;
             }
             boolean indefinite = durationSeconds == 0;
@@ -389,7 +389,7 @@ public final class MainActivity extends Activity {
                 .setTitle(indefinite ? "Siempre encendido: bajo tu responsabilidad" : "Advertencia de emisión prolongada")
                 .setMessage("La emisión repetida puede sobrecalentar o dañar el emisor y el teléfono, agotar la batería y afectar otros equipos. No apuntes a ojos ni personas. La protección térmica del sistema no mide el LED ni garantiza seguridad. No dejes el equipo sin supervisión. " +
                     (indefinite ? "Sin temporizador; se detiene manualmente, al salir o ante protección térmica. " : "") +
-                    "Al continuar aceptas los riesgos del uso.")
+                    "Una portadora fuera del rango informado puede ser rechazada por el controlador. El ciclo de actividad elevado aumenta el riesgo de daño. Al continuar aceptas los riesgos del uso.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Acepto y transmitir", (d, w) -> start())
                 .show();
@@ -400,7 +400,7 @@ public final class MainActivity extends Activity {
         timer.setEnabled(!busy);
         carrier.setEnabled(!busy);
         dutySeek.setEnabled(!busy);
-        customFrequency.setEnabled(!busy && hasEmitter && supportedRanges != null && supportedRanges.length > 0);
+        customFrequency.setEnabled(!busy && hasEmitter);
         test.setEnabled(!busy && hasEmitter);
     }
 
@@ -410,8 +410,8 @@ public final class MainActivity extends Activity {
         final int hz = frequency;
         final int activity = duty;
         final boolean indefinite = duration == 0;
-        final boolean prolonged = indefinite || duration > 30;
-        if (prolonged && (thermalStatus() < 0 || !supported(hz))) return;
+        final boolean prolonged = indefinite || duration > 30 || activity > 20;
+        if (prolonged && thermalStatus() < 0) return;
         running.set(true);
         workerActive = true;
         final int id = ++sequence;
@@ -421,7 +421,7 @@ public final class MainActivity extends Activity {
         toggle.setBackground(background(RED, RED, 16));
         controls(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        show("TRANSMITIENDO IR", CYAN);
+        show(activity == 0 ? "SESIÓN SIN EMISIÓN (0 %)" : "TRANSMITIENDO IR", CYAN);
         countdown.setText(indefinite ? "Sin límite de tiempo" : "Restante: " + formatTime(duration));
         new Thread(() -> {
             String reason = "TEMPORIZADOR FINALIZADO";
@@ -437,8 +437,10 @@ public final class MainActivity extends Activity {
                     int frame = indefinite ? FRAME_US : (int)Math.min(FRAME_US, Math.max(0, end - frameStart) * 1000L);
                     if (frame < 1000) break;
                     int on = frame * activity / 100;
-                    ir.transmit(hz, new int[]{on, frame - on});
-                    frames++;
+                    if (on > 0) {
+                        ir.transmit(hz, on == frame ? new int[]{on} : new int[]{on, frame - on});
+                        frames++;
+                    }
                     activeUs += on;
                     long elapsed = SystemClock.elapsedRealtime() - frameStart;
                     if (elapsed < frame / 1000) SystemClock.sleep(frame / 1000 - elapsed);
@@ -490,6 +492,22 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void requestQuickTest() {
+        if (!canStart()) return;
+        if (duty > 20 || !supported(frequency)) {
+            if (duty > 20 && thermalStatus() < 0) {
+                show("PRUEBA REQUIERE DIAGNÓSTICO TÉRMICO", AMBER);
+                return;
+            }
+            new AlertDialog.Builder(this)
+                .setTitle("Prueba experimental")
+                .setMessage("La frecuencia o actividad seleccionada puede superar lo declarado por el hardware. Riesgo de daño, calentamiento o rechazo del controlador. No apuntes a ojos ni personas.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Acepto", (d, w) -> quickTest())
+                .show();
+        } else quickTest();
+    }
+
     private void quickTest() {
         if (!canStart()) return;
         testing = true;
@@ -500,7 +518,10 @@ public final class MainActivity extends Activity {
         final int on = FRAME_US * duty / 100;
         new Thread(() -> {
             String message = "PRUEBA ENVIADA";
-            try { ir.transmit(hz, new int[]{on, FRAME_US - on}); }
+            try {
+                if (on == 0) message = "PRUEBA SIN EMISIÓN (0 %)";
+                else ir.transmit(hz, on == FRAME_US ? new int[]{on} : new int[]{on, FRAME_US - on});
+            }
             catch (Exception e) { message = "ERROR: " + e.getClass().getSimpleName(); }
             final String result = message;
             runOnUiThread(() -> {
